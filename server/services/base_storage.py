@@ -39,6 +39,10 @@ class Storage(ABC):
         ...
 
     @abstractmethod
+    def update_site(self, site_id, fields) -> bool:
+        """Update allowed_origins and/or widget_config for a site."""
+
+    @abstractmethod
     def list_sites(self, owner_id):
         ...
 

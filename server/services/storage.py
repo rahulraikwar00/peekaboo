@@ -2,8 +2,8 @@
 
 Backend selection (see server.settings.storage_backend):
 - If a Supabase client is configured -> SupabaseStorage (hosted).
-- Else if STORAGE_BACKEND=sqlite (explicit) -> SqliteStorage (self-host).
-- Else -> MemoryStorage (tests / in-memory local mode).
+- Else if STORAGE_BACKEND=memory -> MemoryStorage (tests only).
+- Else -> SqliteStorage (self-host, default).
 
 The backend is resolved per-call so tests can swap ``server.main.supabase`` between
 requests. The SQLite instance (self-host only) is cached since it isn't swapped at runtime.
@@ -78,6 +78,10 @@ def get_site(site_id):
 
 def insert_site(site_record):
     return get_storage().insert_site(site_record)
+
+
+def update_site(site_id, fields):
+    return get_storage().update_site(site_id, fields)
 
 
 def list_sites(owner_id):

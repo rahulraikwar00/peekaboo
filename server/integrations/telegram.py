@@ -42,6 +42,9 @@ class TelegramAdapter(IntegrationAdapter):
         self._client = client
         self.last_error: str | None = None
 
+    def set_http_client(self, client) -> None:
+        self._client = client
+
     def _api(self, method: str) -> str:
         token = decrypt_credentials(self.integration["credentials"])
         return f"{TELEGRAM_API}/bot{token}/{method}"

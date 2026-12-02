@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "sonner";
 
@@ -9,6 +10,14 @@ import { Login } from "@/pages/Login";
 import { SiteDetailPage } from "@/pages/SiteDetail";
 
 export default function App() {
+  useEffect(() => {
+    if (!window.opener || window.opener.closed) return;
+    window.opener.postMessage(
+      { type: "peekaboo:auth-complete", href: window.location.href },
+      window.location.origin,
+    );
+  }, []);
+
   return (
     <BrowserRouter>
       <Routes>

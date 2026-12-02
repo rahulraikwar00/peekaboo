@@ -139,4 +139,41 @@ alter table public.pending_replies enable row level security;
 alter table public.site_stats enable row level security;
 alter table public.conversations enable row level security;
 alter table public.telegram_updates enable row level security;
+
+-- Atomic counters used by the server. Keeping these in SQL avoids a
+-- read-modify-write race between concurrent API workers.
+create or replace function public.increment_site_messages(p_site_id text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.site_stats (site_id, messages_received, last_message_at)
+  values (p_site_id, 1, now())
+  on conflict (site_id) do update
+    set messages_received = public.site_stats.messages_received + 1,
+        last_message_at = now();
+$$;
+
+create or replace function public.increment_site_replies(p_site_id text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.site_stats (site_id, replies_sent)
+  values (p_site_id, 1)
+  on conflict (site_id) do update
+    set replies_sent = public.site_stats.replies_sent + 1;
+$$;
+
+-- Only the server (service role) may call these counter helpers. Otherwise any
+-- anon client with the public key could inflate a site's stats via RPC.
+revoke execute on function public.increment_site_messages(text) from public;
+revoke execute on function public.increment_site_replies(text) from public;
+revoke execute on function public.increment_site_messages(text) from anon, authenticated;
+revoke execute on function public.increment_site_replies(text) from anon, authenticated;
+grant execute on function public.increment_site_messages(text) to service_role;
+grant execute on function public.increment_site_replies(text) to service_role;
+
 select 1;

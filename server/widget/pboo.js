@@ -7,7 +7,6 @@ const serverUrl = assetRoot.origin;
 const socketUrl = serverUrl.replace(/^http/, "ws");
 const visitorIdKey = `peekaboo-visitor-${siteId}`;
 const visitorNameKey = `peekaboo-name-${siteId}`;
-const chatLogKey = `peekaboo-log-${siteId}`;
 const visitorId = getVisitorId();
 const storedName = localStorage.getItem(visitorNameKey);
 
@@ -52,40 +51,8 @@ function createWidget(siteId, markup, styles) {
   let visitorToken = null;
   let visitorName = storedName || null;
   let pendingMessage = null;
-  const chatLog = loadChatLog();
-
-  function loadChatLog() {
-    try {
-      return JSON.parse(localStorage.getItem(chatLogKey) || "[]");
-    } catch {
-      return [];
-    }
-  }
-
-  function saveChatLog() {
-    const entries = [];
-    messages.querySelectorAll(".message:not(.typing)").forEach((el) => {
-      const kind = el.classList.contains("visitor")
-        ? "visitor"
-        : el.classList.contains("owner")
-          ? "owner"
-          : null;
-      if (!kind) return;
-      entries.push({ kind, text: el.textContent.replace(/\d{2}:\d{2}$/, "").trim() });
-    });
-    localStorage.setItem(chatLogKey, JSON.stringify(entries));
-  }
-
-  function restoreChatLog() {
-    chatLog.forEach(({ kind, text }) => {
-      if (!text) return;
-      const el = document.createElement("div");
-      el.className = `message ${kind}`;
-      el.textContent = text;
-      messages.appendChild(el);
-    });
-    messages.scrollTop = messages.scrollHeight;
-  }
+  let reconnectAttempt = 0;
+  let reconnectTimer = null;
 
   function showNamePrompt() {
     namePrompt.classList.add("open");
@@ -169,7 +136,6 @@ function createWidget(siteId, markup, styles) {
 
     messages.appendChild(message);
     messages.scrollTop = messages.scrollHeight;
-    saveChatLog();
   }
 
   function formatTime(date) {
@@ -205,12 +171,29 @@ function createWidget(siteId, markup, styles) {
     else if (type === "typing") status.classList.add("typing");
   }
 
+  function scheduleReconnect() {
+    if (reconnectTimer || !visitorToken) return;
+    const delay = Math.min(1000 * 2 ** reconnectAttempt, 30000);
+    reconnectAttempt += 1;
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, delay);
+  }
+
   function connect() {
     if (!visitorToken) return;
-    if (socket && socket.readyState === WebSocket.OPEN) return;
+    if (
+      socket &&
+      (socket.readyState === WebSocket.OPEN ||
+        socket.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
     socket = new WebSocket(`${socketUrl}/ws/visitor/${siteId}`);
     socket.onopen = () => {
-      status.textContent = "Connecting...";
+      reconnectAttempt = 0;
+      updateStatus("Connected", "online");
       socket.send(
         JSON.stringify({
           type: "visitor.connected",
@@ -242,13 +225,38 @@ function createWidget(siteId, markup, styles) {
       }
     };
     socket.onerror = () => {
-      updateStatus("Connection unavailable", "default");
-      socket = null;
+      updateStatus("Reconnecting…", "default");
     };
     socket.onclose = () => {
       socket = null;
-      updateStatus("Connecting...", "default");
+      updateStatus("Reconnecting…", "default");
+      scheduleReconnect();
     };
+  }
+
+  function applyWidgetConfig() {
+    fetch(`${serverUrl}/v1/widget/config/${siteId}`)
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((cfg) => {
+        if (!cfg) return;
+        if (typeof cfg.title === "string") {
+          const title = root.querySelector("header strong");
+          if (title) title.textContent = cfg.title;
+        }
+        if (typeof cfg.greeting === "string") {
+          const first = messages.querySelector(".message.owner");
+          if (first) first.textContent = cfg.greeting;
+        }
+        if (typeof cfg.placeholder === "string") {
+          input.placeholder = cfg.placeholder;
+        }
+        if (typeof cfg.color === "string") {
+          host.style.setProperty("--accent", cfg.color);
+        }
+      })
+      .catch(() => {
+        /* defaults are fine */
+      });
   }
 
   form.addEventListener("submit", (event) => {
@@ -289,7 +297,7 @@ function createWidget(siteId, markup, styles) {
     if (isOpen) input.focus();
   });
 
-  restoreChatLog();
+  applyWidgetConfig();
   sendButton.disabled = false;
 }
 

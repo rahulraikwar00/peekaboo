@@ -5,7 +5,6 @@ import threading
 
 from server.config import (
     CONVERSATION_ID_BYTES,
-    INTEGRATION_ID_BYTES,
 )
 from server.services.base_storage import Storage
 
@@ -30,7 +29,7 @@ CREATE TABLE IF NOT EXISTS owners (
   email TEXT NOT NULL,
   provider TEXT NOT NULL,
   created_at TEXT,
-  UNIQUE(email, provider)
+  UNIQUE(email)
 );
 CREATE TABLE IF NOT EXISTS owner_api_keys (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,10 +155,15 @@ class SqliteStorage(Storage):
             conn = _conn(self.db_path)
             try:
                 row = conn.execute(
-                    "SELECT owner_id FROM owners WHERE email=? AND provider=?",
-                    (email, provider),
+                    "SELECT owner_id FROM owners WHERE email=?",
+                    (email,),
                 ).fetchone()
                 if row:
+                    conn.execute(
+                        "UPDATE owners SET provider=? WHERE owner_id=?",
+                        (provider, row["owner_id"]),
+                    )
+                    conn.commit()
                     return row["owner_id"]
                 owner_id = "own_" + secrets.token_urlsafe(12)
                 conn.execute(
@@ -218,6 +222,32 @@ class SqliteStorage(Storage):
                     ),
                 )
                 conn.commit()
+            finally:
+                conn.close()
+
+    def update_site(self, site_id, fields):
+        allowed = {"allowed_origins", "widget_config"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return False
+        assignments = []
+        params = []
+        for key, value in updates.items():
+            assignments.append(f"{key}=?")
+            if key == "allowed_origins":
+                params.append(json.dumps(value) if value else None)
+            elif key == "widget_config":
+                params.append(json.dumps(value) if value else None)
+        params.append(site_id)
+        with self._lock:
+            conn = _conn(self.db_path)
+            try:
+                cur = conn.execute(
+                    f"UPDATE sites SET {', '.join(assignments)} WHERE site_id=?",
+                    params,
+                )
+                conn.commit()
+                return cur.rowcount > 0
             finally:
                 conn.close()
 
@@ -322,7 +352,7 @@ class SqliteStorage(Storage):
         with self._lock:
             conn = _conn(self.db_path)
             try:
-                cur = conn.execute(
+                conn.execute(
                     "INSERT INTO integrations(id, site_id, provider, destination_id, "
                     "credentials, webhook_secret, enabled, config, created_at, updated_at) "
                     "VALUES (?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))",
@@ -443,13 +473,18 @@ class SqliteStorage(Storage):
                 ).fetchone()
                 if row:
                     conv = self._conversation_dict(row)
+                    resolved_integration = (
+                        integration_id
+                        if integration_id is not None
+                        else conv.get("integration_id")
+                    )
                     conn.execute(
                         "UPDATE conversations SET integration_id=?, last_activity_at=datetime('now') "
                         "WHERE conversation_id=?",
-                        (integration_id, conv["conversation_id"]),
+                        (resolved_integration, conv["conversation_id"]),
                     )
                     conn.commit()
-                    conv["integration_id"] = integration_id
+                    conv["integration_id"] = resolved_integration
                     return conv
                 conversation_id = "conv_" + secrets.token_urlsafe(CONVERSATION_ID_BYTES)
                 conn.execute(

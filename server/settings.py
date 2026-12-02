@@ -6,9 +6,13 @@ load_dotenv()
 
 
 def storage_backend() -> str:
-    """Return the active storage backend: 'supabase' if configured, else 'sqlite'."""
+    """Return 'supabase', 'sqlite', or 'memory'.
+
+    Explicit STORAGE_BACKEND wins; otherwise Supabase credentials select
+    'supabase' and everything else defaults to 'sqlite'.
+    """
     explicit = (os.getenv("STORAGE_BACKEND") or "").strip().lower()
-    if explicit in {"supabase", "sqlite"}:
+    if explicit in {"supabase", "sqlite", "memory"}:
         return explicit
     if os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
         return "supabase"

@@ -1,89 +1,71 @@
 # OAuth URL Configuration
 
+Peekaboo uses Supabase Auth for Google/GitHub OAuth. Sign-in is optional; API-key
+login works without OAuth configured. The server also supports a developer-mode
+fallback when Supabase is not configured.
+
 ## Google Cloud Console
 
-### Authorized JavaScript Origins
-| Environment | URL |
-|-------------|-----|
-| Production | `https://zmyyskcijlqlqotfxhbh.supabase.co` |
-| Local | `http://localhost:3000` |
+Authorized redirect URI:
 
-### Authorized Redirect URIs
-| Environment | URL |
-|-------------|-----|
-| Production | `https://zmyyskcijlqlqotfxhbh.supabase.co/auth/v1/callback` |
-| Local | `https://zmyyskcijlqlqotfxhbh.supabase.co/auth/v1/callback` |
+```
+https://<your-project-ref>.supabase.co/auth/v1/callback
+```
 
-> **Note:** Google always redirects to Supabase's callback URL. Supabase then forwards to your `redirect_to` URL.
+> Google always redirects to Supabase. Supabase then forwards to the `redirect_to`
+> URL supplied by Peekaboo.
 
----
+## GitHub OAuth App
+
+Authorization callback URL:
+
+```
+https://<your-project-ref>.supabase.co/auth/v1/callback
+```
 
 ## Supabase Dashboard
 
-### Site URL
-| Environment | URL |
-|-------------|-----|
-| Production | `https://peekaboo-477i.onrender.com` |
-| Local | `http://localhost:3000` |
+Set the **Site URL** to your Peekaboo origin and add redirect URLs:
 
-### Redirect URLs
-| Environment | URL | Purpose |
-|-------------|-----|---------|
-| Production | `https://peekaboo-477i.onrender.com/auth/oauth/callback` | OAuth callback handler |
-| Production | `https://peekaboo-477i.onrender.com/auth/success` | Post-login success page |
-| Local | `http://localhost:3000/auth/oauth/callback` | OAuth callback handler |
-| Local | `http://localhost:3000/auth/success` | Post-login success page |
+```
+https://<your-peekaboo-host>/auth/oauth/callback
+http://localhost:8000/auth/oauth/callback
+```
 
----
+The server redirects to `/dashboard` after a successful callback. First-time
+owners land on `/dashboard?welcome=1&key=...` once so they can save their API key.
 
-## Environment Variables
+## Environment variables
 
-### Local Development (.env)
 ```bash
-PEEKABOO_SERVER_URL=http://localhost:3000
-SUPABASE_URL=https://zmyyskcijlqlqotfxhbh.supabase.co
-SUPABASE_ANON_KEY=your_anon_key
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+PEEKABOO_SERVER_URL=https://<your-peekaboo-host>
+SUPABASE_URL=https://<your-project-ref>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
+GOOGLE_CLIENT_ID=<optional>
+GOOGLE_CLIENT_SECRET=<optional>
+GITHUB_CLIENT_ID=<optional>
+GITHUB_CLIENT_SECRET=<optional>
 ```
 
-### Production (Render/dashboard)
-```bash
-PEEKABOO_SERVER_URL=https://peekaboo-477i.onrender.com
-SUPABASE_URL=https://zmyyskcijlqlqotfxhbh.supabase.co
-SUPABASE_ANON_KEY=your_anon_key
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+`SUPABASE_ANON_KEY` is not used by the server; the SPA authenticates through
+Peekaboo's own session cookie.
+
+## OAuth flow
+
+```
+1. Browser opens:      /auth/oauth/start?provider=google
+2. Server builds:      redirect_to=<PUBLIC_BASE_URL>/auth/oauth/callback?state=xxx
+3. Supabase authorize: <SUPABASE_URL>/auth/v1/authorize?...&redirect_to=...
+4. Provider callback:  <SUPABASE_URL>/auth/v1/callback?code=xxx
+5. Supabase callback:  <PUBLIC_BASE_URL>/auth/oauth/callback?state=xxx&code=xxx
+6. Server exchanges code, sets the session cookie, redirects to /dashboard
 ```
 
----
+The provider is stored with the PKCE state, so callback attribution is correct.
 
-## OAuth Flow URL Map
+## Checklist
 
-### Local Development
-```
-1. CLI requests:  GET http://localhost:3000/auth/oauth/start?provider=google
-2. Server builds: redirect_to=http://localhost:3000/auth/oauth/callback?state=xxx
-3. Supabase URL:  https://zmyyskcijlqlqotfxhbh.supabase.co/auth/v1/authorize?redirect_to=http://localhost:3000/auth/oauth/callback?state=xxx
-4. Google redirects to: https://zmyyskcijlqlqotfxhbh.supabase.co/auth/v1/callback?code=xxx
-5. Supabase redirects to: http://localhost:3000/auth/oauth/callback?state=xxx&code=xxx
-6. Server redirects to: http://localhost:3000/auth/success
-```
-
-### Production
-```
-1. CLI requests:  GET https://peekaboo-477i.onrender.com/auth/oauth/start?provider=google
-2. Server builds: redirect_to=https://peekaboo-477i.onrender.com/auth/oauth/callback?state=xxx
-3. Supabase URL:  https://zmyyskcijlqlqotfxhbh.supabase.co/auth/v1/authorize?redirect_to=https://peekaboo-477i.onrender.com/auth/oauth/callback?state=xxx
-4. Google redirects to: https://zmyyskcijlqlqotfxhbh.supabase.co/auth/v1/callback?code=xxx
-5. Supabase redirects to: https://peekaboo-477i.onrender.com/auth/oauth/callback?state=xxx&code=xxx
-6. Server redirects to: https://peekaboo-477i.onrender.com/auth/success
-```
-
----
-
-## Quick Checklist
-
-- [ ] Google Authorized JavaScript origins includes your Supabase URL
-- [ ] Google Authorized redirect URIs includes `https://zmyyskcijlqlqotfxhbh.supabase.co/auth/v1/callback`
-- [ ] Supabase Redirect URLs includes `/auth/oauth/callback` for both local and production
-- [ ] Supabase Redirect URLs includes `/auth/success` for both local and production
-- [ ] `PEEKABOO_SERVER_URL` env var matches the environment (local vs production)
+- [ ] Google/GitHub redirect URI points at Supabase's `/auth/v1/callback`
+- [ ] Supabase redirect URLs include `/auth/oauth/callback` for local and production
+- [ ] `PEEKABOO_SERVER_URL` (or `PUBLIC_BASE_URL`) matches the environment
+- [ ] At least one provider's client id/secret is set, or API-key login is used

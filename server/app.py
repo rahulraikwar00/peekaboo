@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.requests import Request
 
-from server.config import WIDGET_ROOT
+from server.config import WIDGET_ROOT, validate_runtime_settings
 from server.routes import (
     api,
     auth,
@@ -19,11 +19,12 @@ from server.routes import (
 
 
 def create_app():
+    validate_runtime_settings()
     app = FastAPI()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["*"],
     )
     app.mount("/widget", StaticFiles(directory=WIDGET_ROOT), name="widget")

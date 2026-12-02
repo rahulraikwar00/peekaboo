@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { ChannelForm } from "@/components/ChannelForm";
 import { ChannelList } from "@/components/ChannelList";
+import { SiteSettings } from "@/components/SiteSettings";
 import { SiteSnippet } from "@/components/SiteSnippet";
 import { StatsCards } from "@/components/StatsCards";
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,15 @@ export function SiteDetailPage() {
 
       <Card>
         <CardHeader>
+          <CardTitle className="text-sm">Site settings</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <SiteSettings site={site} onSaved={load} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle className="text-sm">Channels</CardTitle>
         </CardHeader>
         <CardContent>
@@ -90,7 +100,7 @@ export function SiteDetailPage() {
           <CardTitle className="text-sm">Add a channel</CardTitle>
         </CardHeader>
         <CardContent>
-          <ChannelForm siteId={site.site_id} />
+          <ChannelForm siteId={site.site_id} onAdded={load} />
         </CardContent>
       </Card>
     </main>

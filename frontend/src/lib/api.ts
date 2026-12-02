@@ -61,6 +61,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   me: () => request<Me>("/api/me"),
 
+  loginWithApiKey: (apiKey: string) =>
+    request<{ ok: boolean; owner_id: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ api_key: apiKey }),
+    }),
+
   logout: () =>
     request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
@@ -74,6 +80,18 @@ export const api = {
 
   site: (siteId: string) =>
     request<SiteDetail>(`/api/sites/${siteId}`),
+
+  updateSite: (
+    siteId: string,
+    payload: {
+      origins?: string[];
+      widget_config?: Record<string, string> | null;
+    },
+  ) =>
+    request<{ ok: boolean; site_id: string }>(`/api/sites/${siteId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 
   integrations: (siteId: string) =>
     request<{ integrations: Integration[] }>(

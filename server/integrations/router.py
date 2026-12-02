@@ -52,7 +52,7 @@ async def deliver_to_site(site_id: str, event: dict, visitor_id: str) -> dict:
             adapter = build_adapter(record)
             if adapter is None:
                 continue
-            adapter._client = client
+            adapter.set_http_client(client)
             integration_id = record.get("integration_id")
 
             conversation = storage.get_or_create_conversation(
