@@ -48,6 +48,9 @@ class DiscordAdapter(IntegrationAdapter):
         raw = self.integration.get("credentials", "")
         self._creds = _decoded_credentials(raw) if raw else {}
 
+    def set_http_client(self, client) -> None:
+        self._client = client
+
     def _headers(self) -> dict:
         return {
             "Authorization": f"Bot {self._creds['bot_token']}",

@@ -44,10 +44,16 @@ def _post_login_redirect(api_key: str = ""):
 
 
 def _persist_owner(provider: str, email: str) -> str:
-    """Create or look up an owner by email; return owner_id."""
+    """Create or look up an owner by email; return owner_id.
+
+    Email is the owner identity, so signing in with Google and GitHub using
+    the same address maps to the same owner. The provider column records the
+    most recent login method.
+    """
     from server.services.storage import get_storage
 
-    return get_storage().upsert_owner(email=email, provider=provider)
+    normalized = (email or "").strip().lower()
+    return get_storage().upsert_owner(email=normalized, provider=provider)
 
 
 def _mint_api_key(owner_id: str) -> str:
@@ -101,6 +107,7 @@ async def oauth_start(request: Request, provider: str):
     _pending_oauth()[state] = {
         "code_verifier": code_verifier,
         "redirect_to": redirect_to,
+        "provider": provider,
     }
     code_challenge = generate_pkce_challenge(code_verifier)
     params = {
@@ -112,7 +119,7 @@ async def oauth_start(request: Request, provider: str):
     if provider == "google":
         params["prompt"] = "select_account"
     auth_url = (
-        f"{os.environ['SUPABASE_URL'].rstrip('/')}/auth/v1/authorize"
+        f"{(os.getenv('SUPABASE_URL') or '').rstrip('/')}/auth/v1/authorize"
         + "?"
         + urlencode(params)
     )
@@ -125,14 +132,15 @@ async def oauth_callback(request: Request):
     code = request.query_params.get("code")
     if not code:
         return PlainTextResponse("Missing authorization code", status_code=400)
-    entry = _pending_oauth().get(state or "")
+    entry = _pending_oauth().pop(state or "", None)
     if not entry or "code_verifier" not in entry:
         return PlainTextResponse("Unknown or expired login attempt", status_code=400)
     code_verifier = entry["code_verifier"]
+    provider = entry.get("provider") or "oauth"
     try:
         auth_client = create_client(
-            os.environ["SUPABASE_URL"],
-            os.environ["SUPABASE_SERVICE_ROLE_KEY"],
+            os.getenv("SUPABASE_URL", ""),
+            os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
         )
         session = auth_client.auth.exchange_code_for_session({
             "auth_code": code,
@@ -144,7 +152,7 @@ async def oauth_callback(request: Request):
         logger.exception("OAuth token exchange failed")
         return PlainTextResponse(f"OAuth callback error: {exc}", status_code=400)
 
-    owner_id = _persist_owner("google" if "google" in (state or "") else "github", email)
+    owner_id = _persist_owner(provider, email)
 
     # Only mint and show a new API key on first-ever login. Returning users
     # already have an active key, so skip the welcome dialog entirely.

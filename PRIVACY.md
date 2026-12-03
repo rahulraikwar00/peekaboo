@@ -9,10 +9,12 @@ website visitor with the website owner.
 
 - A signed visitor token with a short TTL. It is generated client-side and proves
   which conversation a visitor belongs to; it is not tied to a personal account.
-- Message bodies sent by visitors via `POST /v1/messages`.
-- Reconnect batching so visitors receive replies they missed while offline.
+- Reconnect batching so visitors receive replies they missed while offline. These
+  pending replies contain owner reply text only and are deleted after delivery.
 - Privacy-safe per-site counters (messages received, replies sent,
   last-message timestamp) — never message content.
+- Visitor messages are relayed to the configured Telegram channel and are not
+  written to Peekaboo's database.
 
 **Owners**
 
@@ -24,14 +26,18 @@ website visitor with the website owner.
 
 ## What we do not store
 
-- No visitor name, email, IP-address logs, or persistent tracking identifiers.
-- No message history retained after delivery beyond the pending-reply mechanism
-  that is purged once the visitor reconnects.
+- No visitor name or email in the database. An optional display name is sent to
+  the owner's Telegram channel and kept only in the visitor's browser storage.
+- No visitor message history. The widget keeps chat messages in memory only and
+  clears them on reload.
+- No IP-address logs.
 - Site stats are aggregate and never contain chat content.
 
 ## Network behavior
 
 - The visitor widget sends messages over HTTPS and listens on WebSocket `wss://`.
+- The widget stores a random visitor id and optional display name in
+  `localStorage`; message content is not written to `localStorage`.
 - Replies are delivered from your Telegram group chat back to the widget through
   the server; the server only relays the reply text to the matching conversation.
 - Webhook requests are verified with a per-integration secret token; server

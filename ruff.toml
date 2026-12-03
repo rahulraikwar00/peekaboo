@@ -1,0 +1,9 @@
+target-version = "py312"
+line-length = 88
+
+[lint]
+select = ["E9", "F"]
+
+[lint.per-file-ignores]
+"server/main.py" = ["F401"]
+"tests/*" = ["F401", "F841"]

@@ -1,5 +1,4 @@
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
 
 from server.routes.spa import spa_index_response
 

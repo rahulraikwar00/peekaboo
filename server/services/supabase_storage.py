@@ -1,7 +1,11 @@
-import json
 import secrets
+from datetime import datetime, timezone
 
 from server.services.base_storage import Storage
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class SupabaseStorage(Storage):
@@ -55,12 +59,15 @@ class SupabaseStorage(Storage):
             self.db.table("owners")
             .select("owner_id")
             .eq("email", email)
-            .eq("provider", provider)
             .limit(1)
             .execute()
         )
         if result.data:
-            return result.data[0]["owner_id"]
+            owner_id = result.data[0]["owner_id"]
+            self.db.table("owners").update({"provider": provider}).eq(
+                "owner_id", owner_id
+            ).execute()
+            return owner_id
         # Insert; the default gen_random_uuid() fills owner_id in the DB.
         result = (
             self.db.table("owners")
@@ -86,6 +93,19 @@ class SupabaseStorage(Storage):
 
     def insert_site(self, site_record):
         self.db.table("sites").insert(site_record).execute()
+
+    def update_site(self, site_id, fields):
+        allowed = {"allowed_origins", "widget_config"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return False
+        result = (
+            self.db.table("sites")
+            .update(updates)
+            .eq("site_id", site_id)
+            .execute()
+        )
+        return bool(result.data)
 
     def list_sites(self, owner_id):
         result = (
@@ -151,7 +171,7 @@ class SupabaseStorage(Storage):
         )
         row = dict(record)
         row["id"] = integration_id
-        result = self.db.table("integrations").insert(
+        self.db.table("integrations").insert(
             {k: v for k, v in row.items() if k != "integration_id"}
         ).execute()
         return integration_id
@@ -239,10 +259,18 @@ class SupabaseStorage(Storage):
         )
         if result.data:
             conv = result.data[0]
+            resolved_integration = (
+                integration_id
+                if integration_id is not None
+                else conv.get("integration_id")
+            )
             self.db.table("conversations").update(
-                {"last_activity_at": "now()", "integration_id": integration_id}
+                {
+                    "last_activity_at": _now(),
+                    "integration_id": resolved_integration,
+                }
             ).eq("conversation_id", conv["conversation_id"]).execute()
-            conv["integration_id"] = integration_id
+            conv["integration_id"] = resolved_integration
             return self._normalize_conversation(conv)
         conversation_id = "conv_" + secrets.token_urlsafe(16)
         self.db.table("conversations").insert(
@@ -252,7 +280,7 @@ class SupabaseStorage(Storage):
                 "visitor_id": visitor_id,
                 "integration_id": integration_id,
                 "config": {},
-                "last_activity_at": "now()",
+                "last_activity_at": _now(),
             }
         ).execute()
         return {
@@ -268,7 +296,7 @@ class SupabaseStorage(Storage):
             {
                 "integration_id": integration_id,
                 "telegram_thread_id": str(thread_id) if thread_id is not None else None,
-                "last_activity_at": "now()",
+                "last_activity_at": _now(),
             }
         ).eq("conversation_id", conversation_id).execute()
 
@@ -289,7 +317,7 @@ class SupabaseStorage(Storage):
                 continue
             cfg[k] = v
         self.db.table("conversations").update(
-            {"config": cfg, "last_activity_at": "now()"}
+            {"config": cfg, "last_activity_at": _now()}
         ).eq("conversation_id", conversation_id).execute()
 
     @staticmethod
@@ -325,7 +353,7 @@ class SupabaseStorage(Storage):
             return True
         try:
             self.db.table("telegram_updates").insert(
-                {"update_id": key, "received_at": "now()"}
+                {"update_id": key, "received_at": _now()}
             ).execute()
         except Exception:
             return True  # concurrent insert: another worker already processed it
@@ -334,7 +362,7 @@ class SupabaseStorage(Storage):
     # --- pending replies ---
     def enqueue_reply(self, conversation_id, reply):
         self.db.table("pending_replies").insert(
-            {"conversation_id": conversation_id, "reply": reply, "created_at": "now()"}
+            {"conversation_id": conversation_id, "reply": reply, "created_at": _now()}
         ).execute()
 
     def pending_replies(self, conversation_id):

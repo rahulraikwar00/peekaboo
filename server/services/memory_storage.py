@@ -54,17 +54,17 @@ class MemoryStorage(Storage):
 
     def upsert_owner(self, email: str, provider: str) -> str:
         from server.state import owners
-        key = (provider, email)
-        existing = owners.get(key)
-        if existing:
-            return existing["owner_id"]
+
+        for record in owners.values():
+            if record.get("email") == email:
+                record["provider"] = provider
+                return record["owner_id"]
         owner_id = "own_" + secrets.token_urlsafe(12)
-        owners[key] = {
+        owners[(provider, email)] = {
             "owner_id": owner_id,
             "email": email,
             "provider": provider,
         }
-        # Also backfill the owner_api_keys index for tests that look up by owner_id.
         return owner_id
 
     # --- sites ---
@@ -76,6 +76,13 @@ class MemoryStorage(Storage):
 
     def insert_site(self, site_record):
         sites[site_record["site_id"]] = dict(site_record)
+
+    def update_site(self, site_id, fields):
+        site = sites.get(site_id)
+        if not site:
+            return False
+        site.update(fields)
+        return True
 
     def list_sites(self, owner_id):
         return [s for s in sites.values() if s.get("owner_id") == owner_id]
@@ -158,6 +165,8 @@ class MemoryStorage(Storage):
                 and conv.get("visitor_id") == visitor_id
             ):
                 conv["last_activity_at"] = _now()
+                if integration_id is not None:
+                    conv["integration_id"] = integration_id
                 return conv
         conversation_id = "conv_" + secrets.token_urlsafe(CONVERSATION_ID_BYTES)
         conv = {
@@ -214,9 +223,12 @@ class MemoryStorage(Storage):
 
     # --- pending replies ---
     def enqueue_reply(self, conversation_id, reply):
-        pending_replies.setdefault(conversation_id, []).append(
-            {"id": _seq(), "reply": reply, "conversation_id": conversation_id}
-        )
+        pending_replies.setdefault(conversation_id, []).append({
+            "id": _seq(),
+            "reply": reply,
+            "conversation_id": conversation_id,
+            "created_at": _now(),
+        })
 
     def pending_replies(self, conversation_id):
         return list(pending_replies.get(conversation_id, []))
@@ -233,7 +245,7 @@ class MemoryStorage(Storage):
             before = len(pending_replies[conv_id])
             pending_replies[conv_id] = [
                 r for r in pending_replies[conv_id]
-                if r["created_at"] >= older_than_iso
+                if (r.get("created_at") or "") >= older_than_iso
             ]
             count += before - len(pending_replies[conv_id])
         return count

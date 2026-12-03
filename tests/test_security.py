@@ -59,6 +59,17 @@ def test_invalid_operator_token_is_rejected():
                 pass
 
 
+def test_create_site_rejects_invalid_origin():
+    with TestClient(main.app) as client:
+        api_key = make_owner()["api_key"]
+        response = client.post(
+            "/sites",
+            json={"origins": ["javascript:alert(1)"]},
+            headers={"X-API-Key": api_key},
+        )
+        assert response.status_code == 400
+
+
 def test_site_status_reflects_existence():
     with TestClient(main.app) as client:
         site = create_site(client)

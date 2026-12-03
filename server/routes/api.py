@@ -5,8 +5,9 @@ X-API-Key routes. All responses are JSON so the React frontend can call
 them directly.
 """
 
-import json
+import re
 import secrets
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -19,11 +20,46 @@ from server.services.session import clear_session_cookie, owner_from_request
 
 router = APIRouter()
 
-PROVIDER_LABELS = {
-    "telegram": {"token": "Bot token", "destination": "Chat ID"},
-    "discord": {"token": "Bot token", "destination": "Channel ID"},
-    "slack": {"token": "Bot token", "destination": "Channel ID"},
+ENABLED_PROVIDERS = {"telegram"}
+WIDGET_CONFIG_KEYS = {
+    "title": 120,
+    "subtitle": 120,
+    "color": 32,
+    "placeholder": 120,
+    "branding": 120,
+    "greeting": 500,
 }
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+
+
+def _normalize_origin(origin):
+    if not isinstance(origin, str):
+        return None
+    parsed = urlsplit(origin.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _clean_widget_config(config):
+    if not isinstance(config, dict):
+        return None
+    cleaned = {}
+    for key, max_len in WIDGET_CONFIG_KEYS.items():
+        value = config.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if not value:
+            continue
+        if len(value) > max_len:
+            return None
+        if key == "color" and not HEX_COLOR.match(value):
+            return None
+        cleaned[key] = value
+    return cleaned
 
 
 def _require_owner(request: Request) -> str | None:
@@ -119,15 +155,24 @@ async def create_site(request: Request):
         payload = {}
     payload = payload if isinstance(payload, dict) else {}
 
-    origins = payload.get("origins") or []
-    if not isinstance(origins, list):
-        origins = []
+    raw_origins = payload.get("origins") or []
+    if not isinstance(raw_origins, list):
+        return _err("Allowed origins must be a list", 400)
+    normalized = [_normalize_origin(o) for o in raw_origins]
+    if any(o is None for o in normalized):
+        return _err("Invalid website origin", 400)
+    widget_config = payload.get("widget_config")
+    cleaned_config = None
+    if widget_config is not None:
+        cleaned_config = _clean_widget_config(widget_config)
+        if cleaned_config is None:
+            return _err("Invalid widget config", 400)
     site_id = "site_" + secrets.token_urlsafe(SITE_ID_BYTES)
     storage.insert_site({
         "site_id": site_id,
         "owner_id": owner_id,
-        "allowed_origins": origins or None,
-        "widget_config": None,
+        "allowed_origins": normalized or None,
+        "widget_config": cleaned_config or None,
     })
     from server.state import visitors
     visitors[site_id] = set()
@@ -151,6 +196,47 @@ async def get_site(request: Request, site_id: str):
         "widget_fragment": (f'<script src="{public_base_url(request)}/widget/pboo.bundle.js" '
                             f'data-site="{site_id}"></script>'),
     }
+
+
+@router.patch("/api/sites/{site_id}")
+async def update_site(request: Request, site_id: str):
+    owner_id = _require_owner(request)
+    if not owner_id:
+        return _err("Not signed in", 401)
+    if not _owns_site(owner_id, site_id):
+        return _err("Site not found", 404)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("Invalid JSON body", 400)
+    payload = payload if isinstance(payload, dict) else {}
+
+    fields = {}
+    if "origins" in payload or "allowed_origins" in payload:
+        raw_origins = payload.get("origins", payload.get("allowed_origins"))
+        if raw_origins is None:
+            fields["allowed_origins"] = None
+        else:
+            if not isinstance(raw_origins, list):
+                return _err("Allowed origins must be a list", 400)
+            normalized = [_normalize_origin(o) for o in raw_origins]
+            if any(o is None for o in normalized):
+                return _err("Invalid website origin", 400)
+            fields["allowed_origins"] = normalized or None
+    if "widget_config" in payload:
+        raw_config = payload.get("widget_config")
+        if raw_config is None:
+            fields["widget_config"] = None
+        else:
+            cleaned = _clean_widget_config(raw_config)
+            if cleaned is None:
+                return _err("Invalid widget config", 400)
+            fields["widget_config"] = cleaned or None
+    if not fields:
+        return _err("No supported fields to update", 400)
+    if not storage.update_site(site_id, fields):
+        return _err("Could not update site", 400)
+    return {"ok": True, "site_id": site_id, **fields}
 
 
 @router.get("/api/sites/{site_id}/stats")
@@ -193,114 +279,55 @@ async def add_integration(request: Request, site_id: str):
     provider = str(payload.get("provider") or "").strip().lower()
     if provider not in adapter_router.ADAPTERS:
         return _err("Unsupported provider", 400)
-    if provider not in {"telegram", "discord", "slack"}:
-        return _err("Unsupported provider", 400)
+    if provider not in ENABLED_PROVIDERS:
+        return _err(
+            "Only Telegram is available right now. Discord and Slack are "
+            "temporarily disabled.",
+            400,
+        )
+
+    token = str(payload.get("token") or "").strip()
+    chat_id = str(payload.get("chat_id") or "").strip()
+    if not token or not chat_id:
+        return _err("Bot token and chat ID are required", 400)
+
+    base = public_base_url(request)
+    if not base.startswith("https://"):
+        from server.integrations.telegram import webhook_error_hint
+
+        return _err(webhook_error_hint("webhook URL must use HTTPS"), 400)
 
     integration_id = "int_" + secrets.token_urlsafe(INTEGRATION_ID_BYTES)
-    base = public_base_url(request)
-
-    if provider == "telegram":
-        token = str(payload.get("token") or "").strip()
-        chat_id = str(payload.get("chat_id") or "").strip()
-        if not token or not chat_id:
-            return _err("Bot token and chat ID are required", 400)
-        if not base.startswith("https://"):
-            from server.integrations.telegram import webhook_error_hint
-
-            return _err(webhook_error_hint("webhook URL must use HTTPS"), 400)
-        webhook_secret = secrets.token_urlsafe(32)
-        record = {
-            "integration_id": integration_id,
-            "site_id": site_id,
-            "provider": provider,
-            "destination_id": chat_id,
-            "credentials": encrypt_credentials(token),
-            "webhook_secret": webhook_secret,
-            "enabled": True,
-        }
-        adapter = adapter_router.build_adapter(record)
-        if adapter is None or not await adapter.set_webhook(
-            f"{base}/v1/telegram/webhook", webhook_secret
-        ):
-            from server.integrations.telegram import webhook_error_hint
-
-            detail = webhook_error_hint(
-                getattr(adapter, "last_error", None) if adapter is not None else None
-            )
-            return _err(f"Telegram webhook setup failed. {detail}", 400)
-        storage.insert_integration(record)
-        return {
-            "integration_id": integration_id,
-            "provider": "telegram",
-            "destination_id": chat_id,
-            "enabled": True,
-            "webhook_url": f"{base}/v1/telegram/webhook",
-            "webhook_secret": webhook_secret,
-            "instructions": (
-                "Telegram webhook registered. Send a test message to the bot to verify."
-            ),
-        }
-
-    if provider == "discord":
-        bot_token = str(payload.get("token") or "").strip()
-        channel_id = str(payload.get("channel_id") or "").strip()
-        public_key = str(payload.get("public_key") or "").strip()
-        if not bot_token or not channel_id or not public_key:
-            return _err("Bot token, channel ID, and public key are required", 400)
-        creds = encrypt_credentials(json.dumps({
-            "bot_token": bot_token,
-            "public_key": public_key,
-        }))
-        storage.insert_integration({
-            "integration_id": integration_id,
-            "site_id": site_id,
-            "provider": "discord",
-            "destination_id": channel_id,
-            "credentials": creds,
-            "webhook_secret": "",
-            "enabled": True,
-        })
-        return {
-            "integration_id": integration_id,
-            "provider": "discord",
-            "destination_id": channel_id,
-            "enabled": True,
-            "webhook_url": f"{base}/v1/discord/webhook",
-            "instructions": (
-                "Channel added. Set your bot's Interactions Endpoint URL to "
-                f"{base}/v1/discord/webhook in the Discord developer portal."
-            ),
-        }
-
-    # slack
-    bot_token = str(payload.get("token") or "").strip()
-    signing_secret = str(payload.get("signing_secret") or "").strip()
-    channel_id = str(payload.get("channel_id") or "").strip()
-    if not bot_token or not signing_secret or not channel_id:
-        return _err("Bot token, signing secret, and channel ID are required", 400)
-    creds = encrypt_credentials(json.dumps({
-        "bot_token": bot_token,
-        "signing_secret": signing_secret,
-        "channel_id": channel_id,
-    }))
-    storage.insert_integration({
+    webhook_secret = secrets.token_urlsafe(32)
+    record = {
         "integration_id": integration_id,
         "site_id": site_id,
-        "provider": "slack",
-        "destination_id": channel_id,
-        "credentials": creds,
-        "webhook_secret": "",
+        "provider": provider,
+        "destination_id": chat_id,
+        "credentials": encrypt_credentials(token),
+        "webhook_secret": webhook_secret,
         "enabled": True,
-    })
+    }
+    adapter = adapter_router.build_adapter(record)
+    if adapter is None or not await adapter.set_webhook(
+        f"{base}/v1/telegram/webhook", webhook_secret
+    ):
+        from server.integrations.telegram import webhook_error_hint
+
+        detail = webhook_error_hint(
+            getattr(adapter, "last_error", None) if adapter is not None else None
+        )
+        return _err(f"Telegram webhook setup failed. {detail}", 400)
+    storage.insert_integration(record)
     return {
         "integration_id": integration_id,
-        "provider": "slack",
-        "destination_id": channel_id,
+        "provider": "telegram",
+        "destination_id": chat_id,
         "enabled": True,
-        "webhook_url": f"{base}/v1/slack/webhook",
+        "webhook_url": f"{base}/v1/telegram/webhook",
+        "webhook_secret": webhook_secret,
         "instructions": (
-            "Channel added. Set your Slack app's Event Subscriptions Request URL "
-            f"to {base}/v1/slack/webhook."
+            "Telegram webhook registered. Send a test message to the bot to verify."
         ),
     }
 

@@ -96,7 +96,7 @@ def build():
     markup = html.strip()
     minified_css = minify_css(css)
 
-    bundle = f"/* Peekaboo chat widget */\n"
+    bundle = "/* Peekaboo chat widget */\n"
     bundle += f"const WIDGET_MARKUP = {repr(markup)};\n"
     bundle += f"const WIDGET_STYLES = {repr(minified_css)};\n\n"
 

@@ -36,6 +36,12 @@ def store(tmp_path):
     return SqliteStorage(str(tmp_path / "test.db"))
 
 
+def test_owner_identity_is_email_across_providers(store):
+    google = store.upsert_owner("person@example.com", "google")
+    github = store.upsert_owner("person@example.com", "github")
+    assert google == github
+
+
 def test_site_insert_and_get(store):
     store.insert_site({"site_id": "s1", "owner_id": "o1", "operator_token_hash": "h"})
     assert store.site_exists("s1")
@@ -73,6 +79,16 @@ def test_conversation_thread_mapping(store):
     assert found["conversation_id"] == conv["conversation_id"]
     # A different integration sharing the same thread id must not match.
     assert store.get_conversation_by_integration_thread("s1", "int-2", "thread-9") is None
+
+
+def test_visitor_reconnect_keeps_integration_mapping(store):
+    conv = store.get_or_create_conversation("s1", "visitor-1", "int-1")
+    store.update_conversation_integration_ref(conv["conversation_id"], "int-1", "thread-9")
+    # The widget reconnects without an integration id; routing must survive.
+    reconnected = store.get_or_create_conversation("s1", "visitor-1", None)
+    assert reconnected["integration_id"] == "int-1"
+    found = store.get_conversation_by_integration_thread("s1", "int-1", "thread-9")
+    assert found["conversation_id"] == conv["conversation_id"]
 
 
 def test_webhook_update_dedup(store):

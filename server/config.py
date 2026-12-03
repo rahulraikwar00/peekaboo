@@ -55,6 +55,32 @@ else:
     )
 
 
+def validate_runtime_settings():
+    """Fail fast on missing secrets in production, warn in development."""
+    production = os.getenv("ENV", "development").strip().lower() in {
+        "production",
+        "prod",
+    }
+    encryption_key = (os.getenv("ENCRYPTION_KEY") or "").strip()
+    if not encryption_key:
+        message = (
+            "ENCRYPTION_KEY is not set. Integration credentials and visitor "
+            "tokens cannot be secured. Generate one with: python -c \"from "
+            "cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+        )
+        if production:
+            raise RuntimeError(message)
+        logger.warning(message)
+    if not SIGNING_SECRET:
+        message = (
+            "No signing secret configured. Set WIDGET_SIGNING_SECRET (or "
+            "ENCRYPTION_KEY) so visitor WebSocket tokens cannot be forged."
+        )
+        if production:
+            raise RuntimeError(message)
+        logger.warning(message)
+
+
 def public_base_url(request, server_url=None):
     for key in ("PEEKABOO_SERVER_URL", "PUBLIC_BASE_URL"):
         configured = (os.getenv(key) or "").strip()

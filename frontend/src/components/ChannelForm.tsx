@@ -4,34 +4,30 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { api, ApiError, type Provider } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 
-const FIELDS: Record<Provider, { name: string; label: string; placeholder: string }[]> = {
-  telegram: [
-    { name: "token", label: "Bot token", placeholder: "123456:ABC-DEF…" },
-    { name: "chat_id", label: "Chat ID", placeholder: "-100123456789" },
-  ],
-  discord: [
-    { name: "token", label: "Bot token", placeholder: "MDEy…" },
-    { name: "channel_id", label: "Channel ID", placeholder: "123456789012345678" },
-    { name: "public_key", label: "Public key", placeholder: "hex…" },
-  ],
-  slack: [
-    { name: "token", label: "Bot token", placeholder: "xoxb-…" },
-    { name: "signing_secret", label: "Signing secret", placeholder: "…" },
-    { name: "channel_id", label: "Channel ID", placeholder: "C1234567890" },
-  ],
-};
+const FIELDS = [
+  {
+    name: "token",
+    label: "Bot token",
+    placeholder: "123456:ABC-DEF…",
+    type: "password",
+  },
+  {
+    name: "chat_id",
+    label: "Chat ID",
+    placeholder: "-100123456789",
+    type: "text",
+  },
+];
 
-export function ChannelForm({ siteId }: { siteId: string }) {
-  const [provider, setProvider] = useState<Provider>("telegram");
+export function ChannelForm({
+  siteId,
+  onAdded,
+}: {
+  siteId: string;
+  onAdded?: () => void;
+}) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -43,9 +39,13 @@ export function ChannelForm({ siteId }: { siteId: string }) {
     event.preventDefault();
     setSaving(true);
     try {
-      const result = await api.addIntegration(siteId, { provider, ...values });
-      toast.success("Channel added", { description: result.instructions });
+      const result = await api.addIntegration(siteId, {
+        provider: "telegram",
+        ...values,
+      });
+      toast.success("Telegram connected", { description: result.instructions });
       setValues({});
+      onAdded?.();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Could not add channel");
     } finally {
@@ -55,34 +55,26 @@ export function ChannelForm({ siteId }: { siteId: string }) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="space-y-1.5">
-        <Label htmlFor="provider">Channel</Label>
-        <Select
-          value={provider}
-          onValueChange={(v) => {
-            setProvider(v as Provider);
-            setValues({});
-          }}
+      <p className="text-sm text-muted-foreground">
+        Create a bot with{" "}
+        <a
+          className="underline underline-offset-4"
+          href="https://t.me/BotFather"
+          target="_blank"
+          rel="noreferrer"
         >
-          <SelectTrigger id="provider" className="w-full capitalize">
-            <SelectValue placeholder="Provider" />
-          </SelectTrigger>
-          <SelectContent>
-            {(["telegram", "discord", "slack"] as Provider[]).map((p) => (
-              <SelectItem key={p} value={p} className="capitalize">
-                {p}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+          @BotFather
+        </a>
+        , add it to a topics-enabled Telegram group, then paste the bot token
+        and that group&apos;s chat ID. Discord and Slack are coming later.
+      </p>
 
-      {FIELDS[provider].map((field) => (
+      {FIELDS.map((field) => (
         <div key={field.name} className="space-y-1.5">
           <Label htmlFor={field.name}>{field.label}</Label>
           <Input
             id={field.name}
-            type="password"
+            type={field.type}
             autoComplete="off"
             placeholder={field.placeholder}
             value={values[field.name] ?? ""}
@@ -92,7 +84,7 @@ export function ChannelForm({ siteId }: { siteId: string }) {
       ))}
 
       <Button type="submit" disabled={saving}>
-        {saving ? "Saving…" : "Add channel"}
+        {saving ? "Saving…" : "Connect Telegram"}
       </Button>
     </form>
   );

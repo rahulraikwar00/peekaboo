@@ -86,12 +86,14 @@ async def create_site(request: Request):
     if not isinstance(origins, list):
         single = payload.get("origin")
         origins = [single] if single else []
-    origins = [_normalize_origin(o) for o in origins]
-    origins = [o for o in origins if o]
-    bad = [o for o in origins if o is False]
-    if bad:
-        return PlainTextResponse("Invalid website origin", status_code=400)
-    origins = [o for o in origins if o] or None
+    normalized = []
+    for origin in origins:
+        value = _normalize_origin(origin)
+        if value is False:
+            return PlainTextResponse("Invalid website origin", status_code=400)
+        if value:
+            normalized.append(value)
+    origins = normalized or None
 
     site_id = "site_" + secrets.token_urlsafe(SITE_ID_BYTES)
     site_record = {

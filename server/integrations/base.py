@@ -48,6 +48,14 @@ class IntegrationAdapter(ABC):
         # (id, site_id, provider, destination_id, credentials, enabled, config).
         self.integration = integration
 
+    def set_http_client(self, client) -> None:
+        """Inject a shared HTTP client for adapters that use httpx.
+
+        Adapters with their own SDK client (e.g. Slack) intentionally ignore
+        this so the router cannot overwrite their internal client.
+        """
+        return None
+
     @abstractmethod
     async def deliver(self, event: dict, conversation: dict) -> ConversationRef:
         """Deliver a normalized message event for a conversation.

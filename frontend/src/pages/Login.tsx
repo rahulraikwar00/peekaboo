@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -7,6 +7,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { api, ApiError } from "@/lib/api";
 
 function GoogleIcon() {
   return (
@@ -46,9 +49,53 @@ function GithubIcon() {
 
 export function Login() {
   const [isLoading, setIsLoading] = useState<string | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [submittingKey, setSubmittingKey] = useState(false);
+  const pollRef = useRef<number | null>(null);
+  const popupRef = useRef<Window | null>(null);
+
+  const stopPolling = () => {
+    if (pollRef.current !== null) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+
+  const checkAuthThenRedirect = async () => {
+    try {
+      await api.me();
+      window.location.assign("/dashboard");
+    } catch {
+      setIsLoading(null);
+    }
+  };
+
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as { type?: string; href?: string } | null;
+      if (!data || data.type !== "peekaboo:auth-complete") return;
+      stopPolling();
+      popupRef.current?.close();
+      setIsLoading(null);
+      const href =
+        typeof data.href === "string" &&
+        data.href.startsWith(window.location.origin)
+          ? data.href
+          : "/dashboard";
+      window.location.assign(href);
+    }
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      stopPolling();
+    };
+  }, []);
 
   const openOAuthWindow = (provider: "google" | "github") => {
     setIsLoading(provider);
+    setApiError(null);
 
     // Popup window dimensions
     const width = 600;
@@ -75,36 +122,56 @@ export function Login() {
       features,
     );
 
-    if (popup) {
-      // Monitor popup for close or redirect
-      const checkPopup = setInterval(() => {
-        if (popup.closed) {
-          clearInterval(checkPopup);
-          setIsLoading(null);
-          // Refresh the page to check auth state
-          window.location.href = "/dashboard";
-        } else {
-          try {
-            // Check if popup redirected back to our callback
-            if (popup.location.href.includes("/auth/oauth/callback")) {
-              clearInterval(checkPopup);
-              // Give it a moment to set the cookie
-              setTimeout(() => {
-                popup.close();
-                window.location.href = "/dashboard";
-              }, 2000);
-            }
-          } catch (e) {
-            // Cross-origin - can't access popup location (expected during Google auth)
-          }
-        }
-      }, 500);
-    } else {
-      // Popup blocked - fallback to new tab
+    if (!popup) {
+      // Popup blocked - fallback to a new tab.
       window.open(`/auth/oauth/start?provider=${provider}`, "_blank");
       setIsLoading(null);
+      return;
     }
+
+    popupRef.current = popup;
+    stopPolling();
+    pollRef.current = window.setInterval(() => {
+      if (popup.closed) {
+        stopPolling();
+        setIsLoading(null);
+        void checkAuthThenRedirect();
+        return;
+      }
+      try {
+        const { pathname } = popup.location;
+        if (
+          pathname === "/dashboard" ||
+          pathname.startsWith("/dashboard/") ||
+          pathname === "/auth/oauth/callback"
+        ) {
+          stopPolling();
+          window.setTimeout(() => {
+            popup.close();
+            void checkAuthThenRedirect();
+          }, 500);
+        }
+      } catch {
+        // Cross-origin while the user is on the provider's page; expected.
+      }
+    }, 500);
   };
+
+  async function handleApiKeyLogin(event: React.FormEvent) {
+    event.preventDefault();
+    setApiError(null);
+    setSubmittingKey(true);
+    try {
+      await api.loginWithApiKey(apiKey.trim());
+      window.location.assign("/dashboard");
+    } catch (err) {
+      setApiError(
+        err instanceof ApiError ? err.message : "Could not sign in with that key",
+      );
+    } finally {
+      setSubmittingKey(false);
+    }
+  }
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -118,7 +185,7 @@ export function Login() {
           <CardHeader>
             <CardTitle>Sign in</CardTitle>
             <CardDescription>
-              Continue with Google or GitHub to manage your sites and channels.
+              Continue with Google or GitHub, or use an API key.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -126,7 +193,7 @@ export function Login() {
               variant="outline"
               className="w-full"
               onClick={() => openOAuthWindow("google")}
-              disabled={isLoading !== null}
+              disabled={isLoading !== null || submittingKey}
             >
               <GoogleIcon />
               {isLoading === "google"
@@ -137,15 +204,47 @@ export function Login() {
               variant="outline"
               className="w-full"
               onClick={() => openOAuthWindow("github")}
-              disabled={isLoading !== null}
+              disabled={isLoading !== null || submittingKey}
             >
               <GithubIcon />
               {isLoading === "github"
                 ? "Connecting..."
                 : "Continue with GitHub"}
             </Button>
+
+            <div className="relative py-1 text-center">
+              <span className="relative z-10 bg-card px-2 text-xs text-muted-foreground">
+                or
+              </span>
+              <span className="absolute inset-x-0 top-1/2 h-px bg-border" />
+            </div>
+
+            <form onSubmit={handleApiKeyLogin} className="space-y-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="api-key">API key</Label>
+                <Input
+                  id="api-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Paste your API key"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                />
+              </div>
+              {apiError ? (
+                <p className="text-xs text-destructive">{apiError}</p>
+              ) : null}
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={submittingKey || !apiKey.trim()}
+              >
+                {submittingKey ? "Signing in…" : "Sign in with API key"}
+              </Button>
+            </form>
+
             <p className="pt-1 text-center text-xs text-muted-foreground">
-              A popup window will open to authorize Peekaboo.
+              OAuth opens a popup window to authorize Peekaboo.
             </p>
           </CardContent>
         </Card>
